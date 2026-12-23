@@ -75,6 +75,11 @@ export class ResourcesDashboardService {
     return this.https.get(`${environment.api.url}common/get-latest-aa-year/?auditType=${auditType}`);
   }
 
+  // Years with budget documents, latest first.
+  getBudgetYears() {
+    return this.https.get(`${environment.api.url}common/get-latest-budget-year`);
+  }
+
   initiateStateBundleZipDownload(
     state: string,
     year: string,
