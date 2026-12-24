@@ -307,6 +307,8 @@ export class FilterComponentComponent implements OnInit, OnDestroy {
 
   // The radio button fires before the form is updated, so the new contentType is passed in.
   public onContentTypeChange(contentType: string): void {
+    if (!this.yearsList) return; // Years are still loading. ngOnInit() then opens the chosen format.
+
     this.setYearsList(contentType);
     if (contentType === BUDGET_PDF || !this.yearsList.includes(this.getValue('year')))
       this.filterForm.patchValue({ year: this.getDefaultYear(contentType) }, { emitEvent: false });
@@ -328,13 +330,16 @@ export class FilterComponentComponent implements OnInit, OnDestroy {
   }
 
   public clearFilter(): void {
+    const isDataSets = this.filterInputData?.comp == 'dataSets';
+    if (isDataSets && !this.yearsList) return; // Years are still loading.
+
     this.setYearsList(RAW_PDF);
     this.filterForm.reset({
       state: '',
       ulb: '',
       contentType: RAW_PDF,
       auditType: '',
-      year: this.filterInputData?.comp == 'dataSets' ? this.getDefaultYear(RAW_PDF) : '',
+      year: isDataSets ? this.getDefaultYear(RAW_PDF) : '',
       // category: this.category,
     }, { emitEvent: false });
 
