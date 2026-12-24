@@ -3,7 +3,7 @@ import { FormBuilder, FormGroup } from "@angular/forms";
 import { MatDialog } from "@angular/material/dialog";
 import { MatSnackBar } from "@angular/material/snack-bar";
 import { ActivatedRoute } from "@angular/router";
-import { from, Observable, of, Subject } from "rxjs";
+import { forkJoin, from, Observable, of, Subject } from "rxjs";
 import { catchError, debounceTime, distinctUntilChanged, switchMap, takeUntil, tap } from "rxjs/operators";
 import { AuthService } from "src/app/auth/auth.service";
 import { DataEntryService } from "src/app/dashboard/data-entry/data-entry.service";
@@ -15,6 +15,8 @@ import { SnackBarComponent } from "../data-sets/data-sets.component";
 import { ResourcesDashboardService } from "../resources-dashboard.service";
 const BULK_DOWNLOAD = 'bulkDownload';
 const DOWNLOAD_ON_PORTAL = ['Standardised Excel'];
+const RAW_PDF = 'Raw Data PDF';
+const BUDGET_PDF = 'Budget PDF';
 interface NamedEntity {
   name: string,
   _id: string,
@@ -42,7 +44,9 @@ export class FilterComponentComponent implements OnInit, OnDestroy {
   filterForm: FormGroup;
   statesList: NamedEntity[];
   filteredUlbs: Observable<NamedEntity[]>;
-  yearsList: string[];
+  yearsList: string[]; // Years shown in the dropdown.
+  private defaultYears: string[];
+  private budgetYears: string[];
   staticYearsList = ['2019-20', '2018-19', '2017-18', '2016-17', '2015-16', '2025-26'];
   // contentType = ["Raw Data PDF", "Raw Data Excel", "Standardised Excel", "Budget PDF"];
   // auditType = ["Audited", "Unaudited"];
@@ -145,9 +149,9 @@ export class FilterComponentComponent implements OnInit, OnDestroy {
       complete: () => {
         // If year and contentType is received from query params then don't update.
         if (!this.filterForm.get('year')?.value)
-          this.filterForm.patchValue({ year: this.yearsList[1] }, { emitEvent: false });
+          this.filterForm.patchValue({ year: this.getDefaultYear(this.getValue('contentType')) }, { emitEvent: false });
         if (!this.filterForm.get('contentType')?.value)
-          this.filterForm.patchValue({ contentType: 'Raw Data PDF' }, { emitEvent: false });
+          this.filterForm.patchValue({ contentType: RAW_PDF }, { emitEvent: false });
         if (!this.filterForm.get('auditType')?.value)
           this.filterForm.patchValue({ auditType: 'Unaudited' }, { emitEvent: false });
 
@@ -256,33 +260,60 @@ export class FilterComponentComponent implements OnInit, OnDestroy {
   }
 
   private loadYears(): Promise<any> {
+    const isDataSets = this.filterInputData?.comp === 'dataSets';
     const header =
       this.filterInputData?.comp === 'report-publications'
         ? 'reports_&_publications'
         : 'learning_center';
 
     return new Promise((resolve, reject) => {
-      const getYearsFn =
-        this.filterInputData?.comp === 'dataSets'
-          ? this._resourcesDashboardService.getAnnualAccountsYear()
-          : this._resourcesDashboardService.getYearsList(header);
+      const getYearsFn = isDataSets
+        ? this._resourcesDashboardService.getAnnualAccountsYear()
+        : this._resourcesDashboardService.getYearsList(header);
 
-      getYearsFn
+      // If the budget years fail to load, budgets use the default years.
+      const getBudgetYearsFn = isDataSets
+        ? this._resourcesDashboardService.getBudgetYears().pipe(catchError(() => of(null)))
+        : of(null);
+
+      forkJoin([getYearsFn, getBudgetYearsFn])
         .pipe(takeUntil(this.unsubscribe$))
         .subscribe({
-          next: (res: any) => {
+          next: ([res, budgetRes]: any[]) => {
             let years =
-              this.filterInputData?.comp === 'dataSets'
+              isDataSets
                 ? Array.from(new Set([...res.afsYears, ...this.staticYearsList]))
                 : (res?.data || []);
 
             years = years.sort((a: string, b: string) => b.localeCompare(a));
-            this.yearsList = this.filterInputData?.comp === 'dataSets' ? years : [''].concat(years);
+            this.defaultYears = isDataSets ? years : [''].concat(years);
+            this.budgetYears = budgetRes?.budgetYears?.length ? budgetRes.budgetYears : this.defaultYears;
+            this.setYearsList(this.getValue('contentType'));
             resolve(this.yearsList);
           },
           error: (error) => { reject('Failed to load years: ' + error.message); },
         });
     });
+  }
+
+  private setYearsList(contentType: string): void {
+    this.yearsList = contentType === BUDGET_PDF ? this.budgetYears : this.defaultYears;
+  }
+
+  // Budgets open on the latest year, the other formats on the second latest.
+  private getDefaultYear(contentType: string): string {
+    return contentType === BUDGET_PDF ? this.yearsList[0] : this.yearsList[1];
+  }
+
+  // The radio button fires before the form is updated, so the new contentType is passed in.
+  public onContentTypeChange(contentType: string): void {
+    if (!this.yearsList) return; // Years are still loading. ngOnInit() then opens the chosen format.
+
+    this.setYearsList(contentType);
+    if (contentType === BUDGET_PDF || !this.yearsList.includes(this.getValue('year')))
+      this.filterForm.patchValue({ year: this.getDefaultYear(contentType) }, { emitEvent: false });
+
+    this.onFilterChange();
   }
 
   public onFilterChange(): void {
@@ -299,12 +330,16 @@ export class FilterComponentComponent implements OnInit, OnDestroy {
   }
 
   public clearFilter(): void {
+    const isDataSets = this.filterInputData?.comp == 'dataSets';
+    if (isDataSets && !this.yearsList) return; // Years are still loading.
+
+    this.setYearsList(RAW_PDF);
     this.filterForm.reset({
       state: '',
       ulb: '',
-      contentType: 'Raw Data PDF',
+      contentType: RAW_PDF,
       auditType: '',
-      year: this.filterInputData?.comp == 'dataSets' ? this.yearsList[1] : '',
+      year: isDataSets ? this.getDefaultYear(RAW_PDF) : '',
       // category: this.category,
     }, { emitEvent: false });
 
